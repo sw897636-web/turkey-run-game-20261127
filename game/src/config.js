@@ -1,5 +1,9 @@
 // Gobble's Great Escape — shared tuning and stage table.
 // One file, one job: every number the rest of the game balances against.
+// Revision pass: the kitchen list used to name 'fallingknife', a kind the
+// hazard table never defined — picking it threw inside Hazard and froze the
+// whole game. Falling knives are spawned separately (see world.js); the list
+// below now only names kinds the table knows.
 export const VIEW_W = 960;
 export const VIEW_H = 540;
 export const GROUND_Y = 452;
@@ -71,7 +75,7 @@ export const STAGES = [
     ground: '#5a3a28',
     groundTop: '#7d5238',
     spawnGap: [380, 580],
-    hazards: ['oven', 'kniferack', 'fallingknife', 'crate', 'puddle', 'haystack'],
+    hazards: ['oven', 'kniferack', 'crate', 'puddle', 'haystack'],
   },
 ];
 

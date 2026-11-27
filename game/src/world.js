@@ -1,5 +1,7 @@
 // Gobble's Great Escape — the world scrolling past: hazards and treats.
 // One file, one job: spawn, move and describe every obstacle and pickup.
+// Revision pass: spawn() now skips any hazard kind the table does not know,
+// so one bad list entry can never freeze the game again.
 import { GROUND_Y, VIEW_W } from './config.js';
 
 // Hazard shapes: kind, how wide/tall, jump over it or slide under it.
@@ -121,6 +123,12 @@ export class World {
     const gap = minGap + this.rng() * (maxGap - minGap);
     const x = this.nextSpawnX + gap;
     const kind = this._pick(stage.hazards);
+    // A kind the table does not know used to throw inside Hazard and kill
+    // the frame loop, freezing the run. Skip it and keep the world moving.
+    if (!HAZARD_DEFS[kind]) {
+      this.nextSpawnX = x;
+      return;
+    }
     this.hazards.push(new Hazard(kind, x, this.rng));
 
     // Corn trails reward brave lines: over jumpables, under slideables.

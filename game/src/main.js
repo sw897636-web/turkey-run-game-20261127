@@ -1,5 +1,7 @@
 // Gobble's Great Escape — the conductor: states, loop, collisions, score.
 // One file, one job: wire input, turkey, farmer, world and rendering together.
+// Revision pass: the turkey and the farmer now stand on the title screen too,
+// so the hero is visible before the first run instead of a text-only page.
 import {
   ESCAPE_DISTANCE, GROUND_Y, PHYSICS, PLAYER, VIEW_H, VIEW_W,
   makeRng, scrollSpeedFor, stageFor,
@@ -288,11 +290,13 @@ function render() {
   for (const pickup of world.pickups) drawPickup(ctx, pickup);
   for (const knife of world.knives) drawFallingKnife(ctx, knife);
 
-  // The farmer trails behind, close enough to see his pitchfork.
+  // The farmer trails behind, close enough to see his pitchfork. On the
+  // title screen he lurks at the left edge and the turkey stands ready, so
+  // the hero is on screen before the first run.
   const farmerX = farmer.screenX(turkey.x, game.gap);
-  if (farmerX > -120 && game.state !== 'title') farmer.draw(ctx, farmerX, GROUND_Y);
+  if (farmerX > -120) farmer.draw(ctx, farmerX, GROUND_Y);
 
-  if (game.state !== 'title') turkey.draw(ctx, game.time);
+  turkey.draw(ctx, game.time);
 
   if (game.state === 'playing' || game.state === 'paused') {
     drawHUD(ctx, {
