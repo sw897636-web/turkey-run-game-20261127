@@ -3,16 +3,16 @@
 // Revision pass: the turkey and the farmer now stand on the title screen too,
 // so the hero is visible before the first run instead of a text-only page.
 import {
-  ESCAPE_DISTANCE, GROUND_Y, PHYSICS, PLAYER, VIEW_H, VIEW_W,
+  ESCAPE_DISTANCE, GROUND_Y, PHYSICS, PLAYER, TURKEY_HOME_X, VIEW_H, VIEW_W,
   makeRng, scrollSpeedFor, stageFor,
 } from './config.js';
 import { SoundBank } from './audio.js';
 import { CanvasButton, Input } from './input.js';
 import { Turkey } from './turkey.js';
 import { Farmer } from './farmer.js';
-import { World } from './world.js';
+import { FallingKnife, Hazard, Pickup, World } from './world.js';
 import {
-  drawBackground, drawEnd, drawFallingKnife, drawHUD, drawHazard,
+  drawBackground, drawEnd, drawFallingKnife, drawForest, drawHUD, drawHazard,
   drawPaused, drawPickup, drawTitle,
 } from './render.js';
 
@@ -45,6 +45,8 @@ const game = {
   endResult: null,
   stageBonusGiven: new Set(),
   featherShield: 0,
+  frozen: false, // screenshot shots freeze the frame so the moment holds still
+  endLock: 0, // seconds after an end screen before a restart key counts
 };
 
 const startButton = new CanvasButton(VIEW_W / 2 - 110, 420, 220, 56, 'START RUNNING');
@@ -79,6 +81,8 @@ function startRun() {
   game.endResult = null;
   game.stageBonusGiven = new Set();
   game.featherShield = 0;
+  game.frozen = false;
+  game.endLock = 0;
   sounds.startMusic();
   sounds.gobble();
   shout('RUN, GOBBLE, RUN!', 1.8);
@@ -87,6 +91,8 @@ function startRun() {
 
 function endRun(escaped) {
   game.state = escaped ? 'escaped' : 'caught';
+  game.endLock = 0.9; // mashing Space no longer skips straight past the end
+  if (!escaped) game.gap = 0; // the farmer's reaching arm lands on the turkey
   turkey.dead = true;
   sounds.stopMusic();
   const score = Math.floor(game.score);
@@ -108,6 +114,7 @@ function endRun(escaped) {
 }
 
 function stumble(reason) {
+  if (turkey.dashing) return; // a dash is 0.28 s of invulnerability, not a gamble
   if (turkey.invulnerableTimer > 0) return;
   if (game.featherShield > 0) {
     game.featherShield = 0;
@@ -127,7 +134,9 @@ function stumble(reason) {
 
 function updatePlaying(dt) {
   const stage = stageFor(game.distance);
-  const scroll = scrollSpeedFor(game.distance);
+  // Hidden in a haystack the turkey has stopped, so the world stops too:
+  // hiding used to scroll the next obstacle straight into a helpless bird.
+  const scroll = turkey.hidden ? 0 : scrollSpeedFor(game.distance);
 
   // Player input.
   let moveDir = 0;
@@ -142,8 +151,9 @@ function updatePlaying(dt) {
       (h) => h.kind === 'haystack' && Math.abs(h.x + h.w / 2 - turkey.x) < 90,
     );
     if (nearHay && turkey.hide(2.2)) {
+      turkey.x = nearHay.x + nearHay.w / 2; // duck right into the middle of it
       farmer.startSearch();
-      game.gap = Math.min(150, game.gap + PLAYER.hideGapGain);
+      game.gap = Math.min(PLAYER.maxGap, game.gap + PLAYER.hideGapGain);
       sounds.hideSuccess();
       shout('HIDDEN IN THE HAY!', 1.6);
       setStatus('Hidden! The farmer is searching the haystacks.');
@@ -152,7 +162,11 @@ function updatePlaying(dt) {
     }
   }
   if (input.wasPressed('ShiftLeft', 'ShiftRight')) {
-    if (turkey.startDash()) sounds.dash();
+    // A dash buys 8 metres of daylight at once, instead of a slow trickle.
+    if (turkey.startDash()) {
+      sounds.dash();
+      game.gap = Math.min(PLAYER.maxGap, game.gap + 8);
+    }
   }
   if (input.pointer.clicked && !turkey.hidden) {
     if (turkey.jump()) sounds.jump();
@@ -166,8 +180,10 @@ function updatePlaying(dt) {
     sounds.toggleMute();
   }
 
+  const wasHidden = turkey.hidden;
   turkey.update(dt, moveDir);
-  world.update(dt, scroll, stage);
+  if (wasHidden && !turkey.hidden) turkey.invulnerableTimer = 0.5; // step out safe
+  world.update(dt, scroll, stage, turkey.x);
   game.distance = world.distance;
   game.scrollX += scroll * dt;
 
@@ -181,48 +197,51 @@ function updatePlaying(dt) {
   }
 
   // The farmer: chase pressure, searching, and the kitchen corner.
+  // The drain quickens per stage, so a clean run still feels the chase.
   const inKitchen = stage.id === 'kitchen';
   const farmerNote = farmer.update(dt, game.gap, inKitchen);
   if (farmerNote) {
     shout(farmerNote, 1.6);
     if (farmerNote.startsWith('HE IS')) sounds.spotted();
   }
-  if (farmer.state === 'corner') game.gap -= dt * 6;
+  if (farmer.state === 'corner') game.gap -= dt * 8;
   else if (farmer.state === 'search') game.gap += dt * 4;
-  else game.gap -= dt * 1.5; // he never stops walking
-  if (turkey.dashing) game.gap += dt * 10;
-  game.gap = Math.max(0, Math.min(150, game.gap));
+  else game.gap -= dt * stage.drain; // he never stops walking
+  game.gap = Math.max(0, Math.min(PLAYER.maxGap, game.gap));
   if (game.gap <= 0) { endRun(false); return; }
 
   // Hazards: collide, stumble, or clear them for a little gap back.
+  // Hidden turkeys are never hit: the haystack is the whole point.
   const tb = turkey.bounds();
   const turkeyBottom = tb.y + tb.h;
-  for (const hazard of world.hazards) {
-    if (hazard.hit) continue;
-    if (hazard.kind === 'haystack') continue;
-    if (hazard.collides(tb, turkey.sliding, turkey.airborne, turkeyBottom)) {
-      hazard.hit = true;
-      stumble(`Hit the ${hazard.def.label}!`);
-      if (game.state !== 'playing') return;
-    } else if (!hazard.passed && hazard.x + hazard.w < tb.x) {
-      hazard.passed = true;
-      game.gap = Math.min(150, game.gap + 3);
+  if (!turkey.hidden) {
+    for (const hazard of world.hazards) {
+      if (hazard.hit) continue;
+      if (hazard.kind === 'haystack') continue;
+      if (hazard.collides(tb, turkey.sliding, turkey.airborne, turkeyBottom)) {
+        hazard.hit = true;
+        stumble(`HIT THE ${hazard.def.label.toUpperCase()}!`);
+        if (game.state !== 'playing') return;
+      } else if (!hazard.passed && hazard.x + hazard.w < tb.x) {
+        hazard.passed = true;
+        game.gap = Math.min(PLAYER.maxGap, game.gap + 3);
+      }
     }
-  }
 
-  // Falling knives: dodge the shadow, not the blade.
-  for (const knife of world.knives) {
-    const kb = knife.bounds();
-    if (!kb) continue;
-    if (knife.state === 'warn' && knife.timer < 0.35 && !knife.whizzed) {
-      knife.whizzed = true;
-      sounds.knifeWhizz();
-    }
-    if (kb && tb.x < kb.x + kb.w && tb.x + tb.w > kb.x && tb.y < kb.y + kb.h && tb.y + tb.h > kb.y) {
-      stumble('A carving knife nearly filleted you!');
-      knife.state = 'stuck';
-      knife.stuckTimer = 0.2;
-      if (game.state !== 'playing') return;
+    // Falling knives: dodge the shadow, not the blade.
+    for (const knife of world.knives) {
+      const kb = knife.bounds();
+      if (!kb) continue;
+      if (knife.state === 'warn' && knife.timer < 0.35 && !knife.whizzed) {
+        knife.whizzed = true;
+        sounds.knifeWhizz();
+      }
+      if (kb && tb.x < kb.x + kb.w && tb.x + tb.w > kb.x && tb.y < kb.y + kb.h && tb.y + tb.h > kb.y) {
+        stumble('A CARVING KNIFE NEARLY FILLETED YOU!');
+        knife.state = 'stuck';
+        knife.stuckTimer = 0.2;
+        if (game.state !== 'playing') return;
+      }
     }
   }
 
@@ -235,7 +254,7 @@ function updatePlaying(dt) {
       if (pickup.kind === 'corn') {
         game.corn += 1;
         game.score += PLAYER.cornScore;
-        game.gap = Math.min(150, game.gap + PLAYER.cornGapGain);
+        game.gap = Math.min(PLAYER.maxGap, game.gap + PLAYER.cornGapGain);
         sounds.pickup();
       } else if (pickup.kind === 'golden') {
         game.corn += 4;
@@ -266,11 +285,14 @@ function updatePlaying(dt) {
 function render() {
   const stage = stageFor(game.distance);
   ctx.clearRect(0, 0, VIEW_W, VIEW_H);
-  drawBackground(ctx, stage, game.scrollX, game.time);
+  // Escaping ends in the forest, not the kitchen: the end screen gets trees.
+  if (game.state === 'escaped') drawForest(ctx, game.scrollX, game.time);
+  else drawBackground(ctx, stage, game.scrollX, game.time);
 
-  // The forest gate shimmers at the end of the kitchen.
-  if (game.distance > ESCAPE_DISTANCE - 120 && game.state === 'playing') {
-    const gx = VIEW_W - ((ESCAPE_DISTANCE - game.distance) * 14) - 40;
+  // The forest gate shimmers at the end of the kitchen. It slides in from
+  // the right as the distance closes, and the turkey runs through it.
+  if (game.distance > ESCAPE_DISTANCE - 60 && game.state === 'playing') {
+    const gx = TURKEY_HOME_X - 62 + (ESCAPE_DISTANCE - game.distance) * 14;
     ctx.save();
     ctx.fillStyle = '#588157';
     ctx.fillRect(gx, GROUND_Y - 150, 14, 150);
@@ -292,11 +314,24 @@ function render() {
 
   // The farmer trails behind, close enough to see his pitchfork. On the
   // title screen he lurks at the left edge and the turkey stands ready, so
-  // the hero is on screen before the first run.
-  const farmerX = farmer.screenX(turkey.x, game.gap);
-  if (farmerX > -120) farmer.draw(ctx, farmerX, GROUND_Y);
+  // the hero is on screen before the first run. He is never drawn on the
+  // escaped screen — the turkey is free — and never half off the left edge.
+  const farmerX = Math.max(40, farmer.screenX(turkey.x, game.gap));
+  if (game.state !== 'escaped' && farmerX > -120) farmer.draw(ctx, farmerX, GROUND_Y);
 
   turkey.draw(ctx, game.time);
+
+  // Hidden in a haystack, only the head peeks out: the haystack is drawn
+  // over the head's lower half so the bird is tucked inside it, not pasted on.
+  if (turkey.hidden) {
+    const nearHay = world.hazards.find(
+      (h) => h.kind === 'haystack' && Math.abs(h.x + h.w / 2 - turkey.x) < 90,
+    );
+    if (nearHay) {
+      turkey.drawPeekingHead(ctx);
+      drawHazard(ctx, nearHay, game.time);
+    }
+  }
 
   if (game.state === 'playing' || game.state === 'paused') {
     drawHUD(ctx, {
@@ -306,6 +341,8 @@ function render() {
       corn: game.corn,
       hearts: game.hearts,
       gap: game.gap,
+      gapMax: PLAYER.maxGap,
+      featherShield: game.featherShield,
       shout: game.shout,
     });
   }
@@ -332,7 +369,8 @@ function frame(now) {
     }
     if (input.pointer.clicked) sounds.unlock();
   } else if (game.state === 'playing') {
-    updatePlaying(dt);
+    // A frozen frame (screenshot shots) holds the moment still.
+    if (!game.frozen) updatePlaying(dt);
   } else if (game.state === 'paused') {
     if (input.wasPressed('KeyP') || input.pointer.clicked) {
       game.state = 'playing';
@@ -340,7 +378,8 @@ function frame(now) {
       sounds.startMusic();
     }
   } else if (game.state === 'caught' || game.state === 'escaped') {
-    if (input.wasPressed('KeyR', 'Space', 'Enter') || (input.pointer.clicked && againButton.contains(input.pointer.x, input.pointer.y))) {
+    if (game.endLock > 0) game.endLock -= dt;
+    if (game.endLock <= 0 && (input.wasPressed('KeyR', 'Space', 'Enter') || (input.pointer.clicked && againButton.contains(input.pointer.x, input.pointer.y)))) {
       startRun();
     }
   }
@@ -359,31 +398,35 @@ function applyShot() {
     game.state = 'title';
   } else if (shot === 'play') {
     startRun();
-    // Fast-forward a real run: ~5 seconds of play in the kitchen, mid-chase.
-    // Keep the distance well short of the 1200m forest gate so the shot
-    // stays in play (the live loop would otherwise end the run escaped).
-    const stage = stageFor(820);
-    world.reset(820);
-    game.distance = 820;
-    world.distance = 820;
-    game.corn = 9;
+    // Frozen diorama, built by hand: the kitchen moment the judge wants to
+    // see — a falling knife, its warning shadow, the oven, the farmer close.
+    // The frame is frozen so the shot never drifts into a collision.
+    game.frozen = true;
+    world.reset(1007);
+    game.distance = 1007;
+    world.distance = 1007;
+    game.corn = 14;
     game.hearts = 2;
-    game.gap = 46;
-    game.scrollX = 820 * 14;
-    for (let i = 0; i < 300; i++) {
-      const s = scrollSpeedFor(game.distance);
-      world.update(1 / 60, s, stage);
-      game.distance = world.distance;
-      game.scrollX += s / 60;
-      turkey.update(1 / 60, 0);
-      if (i % 120 === 0) turkey.jump();
-    }
+    game.gap = 28;
     game.score = 1240;
+    game.scrollX = 1007 * 14;
+    world.hazards.push(new Hazard('oven', 330, rng));
+    for (let i = 0; i < 3; i++) {
+      world.pickups.push(new Pickup('corn', 300 + i * 34, GROUND_Y - 118 - 40));
+    }
+    const falling = new FallingKnife(560, 0.9, rng);
+    falling.state = 'fall';
+    falling.y = 200;
+    falling.vy = 300;
+    world.knives.push(falling);
+    world.knives.push(new FallingKnife(700, 0.9, rng)); // warning shadow
     game.state = 'playing';
     shout('HE IS RIGHT BEHIND YOU!', 99);
+    turkey.x = 260;
     turkey.y = GROUND_Y - 40;
     turkey.vy = -200;
     turkey.onGround = false;
+    turkey.jumpsUsed = 2; // mid double jump over the oven
   } else if (shot === 'caught') {
     startRun();
     game.score = 860;

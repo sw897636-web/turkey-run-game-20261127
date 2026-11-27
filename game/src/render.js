@@ -131,6 +131,55 @@ function drawKitchenWall(ctx, scrollX) {
   }
 }
 
+export function drawForest(ctx, scrollX, time) {
+  // The escape ends among the pines: deep green dusk, fireflies, soft ground.
+  const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+  sky.addColorStop(0, '#1b4332');
+  sky.addColorStop(1, '#74c69d');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, VIEW_W, GROUND_Y + 2);
+
+  // Low sun through the trees.
+  ctx.fillStyle = '#ffe8a3';
+  ctx.beginPath();
+  ctx.arc(820, 84, 34, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Two rows of pines, parallaxed.
+  for (let layer = 0; layer < 2; layer++) {
+    const depth = layer === 0 ? 0.12 : 0.25;
+    const base = layer === 0 ? '#2d6a4f' : '#40916c';
+    const h = layer === 0 ? 150 : 110;
+    ctx.fillStyle = base;
+    for (let i = 0; i < 9; i++) {
+      const tx = ((i * 173 - scrollX * depth) % (VIEW_W + 220) + VIEW_W + 220) % (VIEW_W + 220) - 110;
+      ctx.beginPath();
+      ctx.moveTo(tx - 34, GROUND_Y);
+      ctx.lineTo(tx, GROUND_Y - h);
+      ctx.lineTo(tx + 34, GROUND_Y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillRect(tx - 5, GROUND_Y - 16, 10, 16);
+    }
+  }
+
+  // Fireflies drifting over the grass.
+  ctx.fillStyle = 'rgba(255, 230, 109, 0.85)';
+  for (let i = 0; i < 8; i++) {
+    const fx = ((i * 211 + time * 12) % (VIEW_W + 40)) - 20;
+    const fy = 300 + ((i * 53) % 110) + Math.sin(time * 2 + i) * 8;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Soft grassy ground.
+  ctx.fillStyle = '#2d6a4f';
+  ctx.fillRect(0, GROUND_Y, VIEW_W, VIEW_H - GROUND_Y);
+  ctx.fillStyle = '#40916c';
+  ctx.fillRect(0, GROUND_Y, VIEW_W, 10);
+}
+
 export function drawHazard(ctx, hazard, time) {
   const b = hazard.bounds();
   ctx.save();
@@ -255,9 +304,21 @@ export function drawPickup(ctx, pickup) {
     ctx.beginPath();
     ctx.ellipse(0, 0, 12, 18, 0.4, 0, Math.PI * 2);
     ctx.fill();
+    // Kernel lines and a green husk, like normal corn — not a coin or an egg.
+    ctx.strokeStyle = '#b07a3e';
+    ctx.lineWidth = 1.5;
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-7 + i * 7, -12); ctx.lineTo(-7 + i * 7, 12);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#588157';
+    ctx.beginPath();
+    ctx.ellipse(-9, 10, 7, 12, -0.6, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = '#fff3b0';
     ctx.beginPath();
-    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.arc(0, -6, 4, 0, Math.PI * 2);
     ctx.fill();
   } else if (pickup.kind === 'feather') {
     ctx.fillStyle = '#f4f1de';
@@ -276,15 +337,19 @@ export function drawPickup(ctx, pickup) {
 export function drawFallingKnife(ctx, knife) {
   ctx.save();
   if (knife.state === 'warn') {
-    // A dark shadow and a glint warn where it will land.
-    const alpha = 0.25 + 0.2 * Math.sin(performance.now() / 90);
+    // A dark shadow and a bright warning mark where it will land. The mark
+    // is yellow on a dark outline: red-on-red vanished against the kitchen.
+    const alpha = 0.35 + 0.15 * Math.sin(performance.now() / 90);
     ctx.fillStyle = `rgba(20, 10, 10, ${alpha})`;
     ctx.beginPath();
     ctx.ellipse(knife.x, GROUND_Y + 3, 22, 6, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = `rgba(214, 40, 40, ${alpha + 0.2})`;
-    ctx.font = 'bold 20px Georgia, serif';
+    ctx.font = 'bold 24px Georgia, serif';
     ctx.textAlign = 'center';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+    ctx.strokeText('!', knife.x, GROUND_Y - 78);
+    ctx.fillStyle = '#ffe066';
     ctx.fillText('!', knife.x, GROUND_Y - 78);
     ctx.restore();
     return;
@@ -334,16 +399,33 @@ export function drawHUD(ctx, hud) {
     ctx.fill();
   }
 
+  // Feather shield: a small white feather next to the hearts, when held.
+  if (hud.featherShield > 0) {
+    ctx.save();
+    ctx.translate(789, 28);
+    ctx.rotate(0.5);
+    ctx.fillStyle = '#f4f1de';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 4, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#8d99ae';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -9); ctx.lineTo(-3, 10);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Farmer proximity: the red bar that says how close dinner is.
   ctx.fillStyle = 'rgba(255,255,255,0.2)';
   ctx.fillRect(800, 18, 140, 18);
-  const danger = Math.max(0, Math.min(1, 1 - hud.gap / 150));
+  const danger = Math.max(0, Math.min(1, 1 - hud.gap / (hud.gapMax || 150)));
   ctx.fillStyle = danger > 0.75 ? '#e63946' : danger > 0.45 ? '#f4a261' : '#90be6d';
   ctx.fillRect(800, 18, 140 * danger, 18);
   ctx.fillStyle = '#fff8e7';
   ctx.font = 'bold 12px Georgia, serif';
   ctx.textAlign = 'center';
-  ctx.fillText('FARMER', 870, 46);
+  ctx.fillText('FARMER CLOSE', 870, 46);
 
   // Shout line: spotted / hiding / cornered.
   if (hud.shout) {

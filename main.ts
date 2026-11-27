@@ -7,6 +7,8 @@
 // make.fun library.
 // Revision pass: output re-verified byte-identical across two runs after the
 // kitchen crash fix; no behaviour change in this file.
+// Revision pass 2 (Quick review): screenshots re-shot in the new cover order
+// (gameplay first); still no behaviour change in this file.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:

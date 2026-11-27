@@ -24,9 +24,10 @@ export const PHYSICS = {
 
 export const PLAYER = {
   startHearts: 3,
-  startGap: 150, // metres of daylight between the turkey and the farmer
+  startGap: 110, // metres of daylight between the turkey and the farmer
+  maxGap: 130, // the farmer never falls further behind than this
   stumbleGapLoss: 26,
-  cornGapGain: 5,
+  cornGapGain: 2,
   hideGapGain: 42,
   cornScore: 25,
   goldenCornScore: 100,
@@ -49,6 +50,7 @@ export const STAGES = [
     ground: '#8a5a2b',
     groundTop: '#b07a3e',
     spawnGap: [520, 780],
+    drain: 2.5, // metres of daylight the farmer eats per second here
     hazards: ['fence', 'haybale', 'puddle', 'clothesline', 'haystack'],
   },
   {
@@ -62,6 +64,7 @@ export const STAGES = [
     ground: '#6b4423',
     groundTop: '#96683a',
     spawnGap: [440, 660],
+    drain: 3.5,
     hazards: ['fence', 'haybale', 'crate', 'clothesline', 'haystack', 'puddle'],
   },
   {
@@ -75,6 +78,7 @@ export const STAGES = [
     ground: '#5a3a28',
     groundTop: '#7d5238',
     spawnGap: [380, 580],
+    drain: 4.5,
     hazards: ['oven', 'kniferack', 'crate', 'puddle', 'haystack'],
   },
 ];

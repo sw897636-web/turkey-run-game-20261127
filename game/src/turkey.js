@@ -105,11 +105,13 @@ export class Turkey {
   }
 
   // All of the turkey's art, drawn in code: tail fan, body, head, wattle.
+  // Hidden in a haystack the turkey is not drawn at all: main.js draws the
+  // haystack over this spot and only the head peeking out, via drawPeekingHead.
   draw(ctx, time) {
+    if (this.hidden) return;
     ctx.save();
     ctx.translate(this.x, this.y);
-    if (this.hidden) ctx.globalAlpha = 0.25;
-    else if (this.invulnerableTimer > 0 && Math.floor(time * 14) % 2 === 0) ctx.globalAlpha = 0.35;
+    if (this.invulnerableTimer > 0 && Math.floor(time * 14) % 2 === 0) ctx.globalAlpha = 0.35;
     const squash = this.sliding ? 0.55 : 1;
     const stretch = this.airborne ? 1.08 : 1;
     ctx.scale(1, squash * stretch);
@@ -157,6 +159,13 @@ export class Turkey {
     ctx.stroke();
 
     // Head, beak, wattle and a very worried eye.
+    this.drawHead(ctx);
+    ctx.restore();
+  }
+
+  // Just the head, at the turkey's usual head spot: used for the peek-out
+  // while hidden, and by draw() above.
+  drawHead(ctx) {
     ctx.fillStyle = '#c96f4a';
     ctx.beginPath();
     ctx.arc(26, -58, 13, 0, Math.PI * 2);
@@ -178,6 +187,14 @@ export class Turkey {
     ctx.beginPath();
     ctx.arc(30, -62, 2.2, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // While hidden, only the head shows, poking out of the top of the haystack
+  // (main.js draws the haystack over the head's lower half right after).
+  drawPeekingHead(ctx) {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    this.drawHead(ctx);
     ctx.restore();
   }
 }

@@ -11,12 +11,14 @@ export class Farmer {
     this.walkPhase = 0;
     this.x = 60; // drawn from the gap; see gapToScreenX in main
     this.searchWander = 0;
+    this.alertCooldown = 0; // seconds until the spotted shout may sound again
   }
 
   // The farmer's mood, driven by the gap and by what the turkey just did.
   // Returns a one-line status the HUD can shout out.
   update(dt, gap, inKitchen) {
     this.walkPhase += dt * 11;
+    if (this.alertCooldown > 0) this.alertCooldown -= dt;
     if (this.stateTimer > 0) this.stateTimer -= dt;
     if (this.state === 'search' && this.stateTimer <= 0) {
       this.state = 'chase';
@@ -31,7 +33,12 @@ export class Farmer {
       this.stateTimer = 4;
       return 'CORNERED IN THE KITCHEN!';
     }
-    if (gap < 35 && this.state === 'chase') return 'HE IS RIGHT BEHIND YOU!';
+    // One shout per close call, not one per frame: without the cooldown the
+    // spotted sound fired ~120 times a second while the gap stayed under 35.
+    if (gap < 35 && this.state === 'chase' && this.alertCooldown <= 0) {
+      this.alertCooldown = 3;
+      return 'HE IS RIGHT BEHIND YOU!';
+    }
     return null;
   }
 

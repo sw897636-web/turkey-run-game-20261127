@@ -1,8 +1,10 @@
 // Gobble's Great Escape — the world scrolling past: hazards and treats.
 // One file, one job: spawn, move and describe every obstacle and pickup.
-// Revision pass: spawn() now skips any hazard kind the table does not know,
-// so one bad list entry can never freeze the game again.
-import { GROUND_Y, VIEW_W } from './config.js';
+// Revision pass 2 (Quick review): knives no longer spawn off-screen with the
+// hazards — they drop on a timer near the turkey, so the shadow and the fall
+// are actually seen; a landed knife can no longer hurt; nothing spawns past
+// the forest gate; an oven is always followed by a survivable gap.
+import { ESCAPE_DISTANCE, GROUND_Y, TURKEY_HOME_X, VIEW_W } from './config.js';
 
 // Hazard shapes: kind, how wide/tall, jump over it or slide under it.
 export const HAZARD_DEFS = {
@@ -89,8 +91,10 @@ export class FallingKnife {
 
   get done() { return this.state === 'stuck' && this.stuckTimer <= 0; }
 
+  // Only a falling blade can hurt: a knife still warning you, or one stuck
+  // in the ground, is scenery, not a hit.
   bounds() {
-    if (this.state !== 'fall' && this.state !== 'stuck') return null;
+    if (this.state !== 'fall') return null;
     return { x: this.x - 10, y: this.y, w: 20, h: 66 };
   }
 }
@@ -103,6 +107,8 @@ export class World {
     this.knives = [];
     this.nextSpawnX = VIEW_W + 200;
     this.distance = 0;
+    this.knifeTimer = 1.5; // seconds until the next kitchen knife drops
+    this.lastKind = null; // what the last spawned hazard was, for spacing
   }
 
   reset(distance) {
@@ -111,6 +117,8 @@ export class World {
     this.knives = [];
     this.nextSpawnX = VIEW_W + 200;
     this.distance = distance || 0;
+    this.knifeTimer = 1.5;
+    this.lastKind = null;
   }
 
   _pick(list) {
@@ -120,28 +128,40 @@ export class World {
   // Spawn the next chunk of world just off the right edge.
   spawn(stage, scrollSpeed) {
     const [minGap, maxGap] = stage.spawnGap;
-    const gap = minGap + this.rng() * (maxGap - minGap);
+    let gap = minGap + this.rng() * (maxGap - minGap);
+    // An oven needs a double jump to clear, so the next hazard after one
+    // always leaves room to land first — no unavoidable oven-then-rack.
+    if (this.lastKind === 'oven') gap += 200;
     const x = this.nextSpawnX + gap;
+    // Nothing spawns past the forest gate: the last stretch is a clear run in.
+    if (this.distance + (x - TURKEY_HOME_X) / 14 > ESCAPE_DISTANCE - 10) {
+      this.nextSpawnX = x;
+      this.lastKind = null;
+      return;
+    }
     const kind = this._pick(stage.hazards);
     // A kind the table does not know used to throw inside Hazard and kill
     // the frame loop, freezing the run. Skip it and keep the world moving.
     if (!HAZARD_DEFS[kind]) {
       this.nextSpawnX = x;
+      this.lastKind = null;
       return;
     }
     this.hazards.push(new Hazard(kind, x, this.rng));
+    this.lastKind = kind;
 
     // Corn trails reward brave lines: over jumpables, under slideables.
+    // The trail floats above the obstacle's top, never inside it.
     const def = HAZARD_DEFS[kind];
     if (def.jump && this.rng() < 0.75) {
       const n = 3;
       for (let i = 0; i < n; i++) {
-        this.pickups.push(new Pickup('corn', x - 30 + i * 34, GROUND_Y - 110));
+        this.pickups.push(new Pickup('corn', x - 30 + i * 34, GROUND_Y - def.h - 40));
       }
     } else if (def.slide && this.rng() < 0.6) {
       this.pickups.push(new Pickup('corn', x + def.w / 2, GROUND_Y - 24));
     } else if (this.rng() < 0.4) {
-      this.pickups.push(new Pickup('corn', x + 90, GROUND_Y - 60));
+      this.pickups.push(new Pickup('corn', x + def.w + 60, GROUND_Y - 60));
     }
     if (this.rng() < 0.12) {
       this.pickups.push(new Pickup('golden', x + 150, GROUND_Y - 90));
@@ -150,22 +170,35 @@ export class World {
       this.pickups.push(new Pickup('feather', x + 200, GROUND_Y - 70));
     }
 
-    // The kitchen throws carving knives: a shadow warns, then it drops.
-    if (stage.id === 'kitchen' && this.rng() < 0.55) {
-      this.knives.push(new FallingKnife(x + 120 + this.rng() * 160, 0.7 + this.rng() * 0.5, this.rng));
-    }
     this.nextSpawnX = x;
   }
 
-  update(dt, scroll, stage) {
+  update(dt, scroll, stage, turkeyX) {
     this.distance += (scroll * dt) / 14; // ~14 px per metre
     this.nextSpawnX -= scroll * dt; // the spawn cursor scrolls with the world
     for (const h of this.hazards) h.x -= scroll * dt;
     for (const p of this.pickups) { p.x -= scroll * dt; p.bob += dt * 4; }
-    for (const k of this.knives) { k.x -= scroll * dt; k.update(dt); }
+    // A knife hangs over the spot it will hit until it lands; only a stuck
+    // knife scrolls on with the world.
+    for (const k of this.knives) {
+      if (k.state === 'stuck') k.x -= scroll * dt;
+      k.update(dt);
+    }
     this.hazards = this.hazards.filter((h) => h.x + h.w > -80);
     this.pickups = this.pickups.filter((p) => p.x > -60 && !p.taken);
     this.knives = this.knives.filter((k) => !k.done && k.x > -80);
     while (this.nextSpawnX < VIEW_W + 400) this.spawn(stage, scroll);
+
+    // The kitchen throws carving knives on a timer, aimed near the turkey:
+    // the shadow lands on screen, about a second before the blade does.
+    if (stage.id === 'kitchen' && scroll > 0 && turkeyX !== undefined
+      && this.distance < ESCAPE_DISTANCE - 10) {
+      this.knifeTimer -= dt;
+      if (this.knifeTimer <= 0) {
+        const kx = Math.max(100, Math.min(620, turkeyX + (this.rng() * 2 - 1) * 120));
+        this.knives.push(new FallingKnife(kx, 0.85 + this.rng() * 0.35, this.rng));
+        this.knifeTimer = 1.5 + this.rng() * 1.3;
+      }
+    }
   }
 }
